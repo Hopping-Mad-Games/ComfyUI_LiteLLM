@@ -124,9 +124,9 @@ class AgentNode(AgentBaseNode):
         base_inputs["optional"].pop("use_cached_response", None)
         base_inputs["required"].update({
             "max_iterations": ("INT", {"default": 2, "min": 1}),
-            "List_prompts": ("LIST", {"default": None}),
         })
         base_inputs["optional"].update({
+            "List_prompts": ("LIST", {"default": None}),
             "memory_provider": ("LLLM_AGENT_MEMORY_PROVIDER", {"default": None}),
             "recursion_filter": ("LLLM_AGENT_RECURSION_FILTER", {"default": None}),
             "use_last_response": ("BOOLEAN", {"default": False})
@@ -177,7 +177,14 @@ class AgentNode(AgentBaseNode):
         ret = await asyncio.to_thread(self.base_handler, **kwargs)
         return ret, kwargs
 
+    FUNCTION = "async_handler"
+
     def handler(self, **kwargs):
+        """Synchronous entry point for callers outside ComfyUI."""
+        import asyncio
+        return asyncio.run(self.async_handler(**kwargs))
+
+    async def async_handler(self, **kwargs):
         """
         Main handler for iterative completion processing.
 
@@ -194,7 +201,6 @@ class AgentNode(AgentBaseNode):
             Tuple of (model, messages, completion, completion_list, messages_results, usage)
         """
         import asyncio
-        # from ..utils import get_input_hash
         from copy import deepcopy
 
         # Input validation
@@ -215,7 +221,7 @@ class AgentNode(AgentBaseNode):
                              and not kwargs.get("recursion_filter"))
         if use_last_response:
             input_hash = get_input_hash(**kwargs)
-            cached_response = asyncio.run(self.load_response(input_hash))
+            cached_response = await self.load_response(input_hash)
             if cached_response:
                 return (kwargs["model"],
                         cached_response["messages"],
@@ -277,7 +283,7 @@ class AgentNode(AgentBaseNode):
                                        "memory_provider": memory_provider,
                                        "recursion_filter": recursion_filter,
                                        "ret": iter_all_results[pi][0] if iter else ret})
-            iter_all_results = asyncio.run(run_iteration(iter_all_calls))
+            iter_all_results = await run_iteration(iter_all_calls)
             iter_all_done_messages = [res[0][1] for res in iter_all_results]
             iter_all_done_responses = [res[0][2] for res in iter_all_results]
             # we may need to unpack the results and populate the kwargs["messages"] with the new messages
@@ -300,7 +306,7 @@ class AgentNode(AgentBaseNode):
         }
 
         if use_last_response:
-            asyncio.run(self.save_response(input_hash, response_data))
+            await self.save_response(input_hash, response_data)
         return [response_data["model"],
                 response_data["messages"],
                 response_data["completion"],

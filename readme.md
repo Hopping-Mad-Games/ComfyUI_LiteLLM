@@ -8,7 +8,7 @@ Build message histories, call language models through LiteLLM, and connect compl
 2. From the cloned directory run `python -m pip install -r requirements.txt`, then restart ComfyUI.
 3. Add `LiteLLMMessage` with role **user** and content **Hello**. Connect its message output to `ShowLastMessage` and queue the graph. Expect **USER** followed by **Hello**. This path uses no model, network call or API key.
 
-The two handlers are exercised by [the offline tests](tests/test_regressions.py). Core dependencies were installed separately with Python 3.12 and LiteLLM 1.114.2. Full ComfyUI version compatibility, GPU execution and live provider responses need host testing. See [test setup](tests/README.md).
+The two handlers are exercised by [the offline tests](tests/test_regressions.py). Core dependencies were installed separately with Python 3.12 and LiteLLM 1.114.2. The [local integration test](tests/README.md#real-cpu-integration-test) runs real graphs with ComfyUI 0.49.0 and a CPU llama.cpp server. Other host versions, GPU execution and remote providers require separate checks. See [test setup](tests/README.md).
 
 ## Nodes
 

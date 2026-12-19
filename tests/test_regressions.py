@@ -94,3 +94,30 @@ def test_caption_provider_does_not_share_prompts(monkeypatch):
     caption()
     assert [call.kwargs["messages"][-1]["content"] for call in provider.call_args_list] == ["first", "default"]
     assert provider.call_args.kwargs["model"] == "fixture"
+
+
+def test_comfy_agent_in_running_loop(monkeypatch, tmp_path):
+    agent = AgentNode()
+    assert "List_prompts" in agent.INPUT_TYPES()["optional"]
+    monkeypatch.setattr(agent, "get_cache_dir", lambda: tmp_path)
+    provider = MagicMock(return_value=("fixture", [], "answer", ["answer"], "usage"))
+    monkeypatch.setattr(agent, "base_handler", provider)
+
+    async def queue():
+        run = getattr(agent, agent.FUNCTION)
+        return await run(model="fixture", prompt="hello", use_last_response=True)
+
+    assert asyncio.run(queue())[2] == asyncio.run(queue())[2] == "answer"
+    assert provider.call_count == 1
+
+
+def test_custom_endpoint_reaches_v1(monkeypatch, tmp_path):
+    monkeypatch.setitem(nodes.config.config_settings, "tmp_dir", str(tmp_path))
+    endpoint = "http://127.0.0.1:18348/v1"
+    model, = nodes.LiteLLMCustomEndpointProvider().handler(
+        model_name="smol", provider="openai", api_base=endpoint, api_key="local-placeholder")
+    provider = MagicMock()
+    monkeypatch.setattr(nodes.litellm, "completion", provider)
+    nodes.LiteLLMCompletion().handler(model=model, prompt="hello")
+    assert provider.call_args.kwargs["api_base"] == endpoint
+    assert provider.call_args.kwargs["model"] == "openai/smol"

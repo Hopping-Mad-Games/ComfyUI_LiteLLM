@@ -89,6 +89,15 @@ def _ensure_html_route():
     if app is None:
         return False
 
+    policy = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
+
+    async def secure_preview(request, response):
+        # ComfyUI offline middleware replaces route CSP before headers are sent.
+        # Add our policy alongside any host policy, only on this route.
+        if request.match_info.handler is serve_html:
+            if policy not in response.headers.getall("Content-Security-Policy", []):
+                response.headers.add("Content-Security-Policy", policy)
+
     async def serve_html(request):
         page_id = request.match_info.get("page_id", "")
         if not page_id or any(ch not in string.hexdigits for ch in page_id):
@@ -101,11 +110,12 @@ def _ensure_html_route():
 
         return web.FileResponse(file_path, headers={
             "Cache-Control": "no-store",
-            "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'",
+            "Content-Security-Policy": policy,
             "X-Content-Type-Options": "nosniff",
         })
 
     try:
+        app.on_response_prepare.append(secure_preview)
         app.router.add_get("/lite-html/{page_id}", serve_html)
     except Exception:
         return False
@@ -839,6 +849,7 @@ class LiteLLMCustomEndpointProvider:
         # Create model configuration with custom endpoint
         model_config = {
             "model": f"{provider}/{model_name}",
+            "type": "kwargs",
             "kwargs": {
                 "api_key": api_key,
                 "api_base": api_base,
@@ -2297,7 +2308,7 @@ class LLLMInterpretUrl:
 
     CATEGORY = "network"
 
-    def handler(self, url, headers=None, get_what="text", url_list=[]):
+    async def handler(self, url, headers=None, get_what="text", url_list=None):
         import asyncio
         from aiohttp import ClientSession
         from bs4 import BeautifulSoup
@@ -2363,9 +2374,9 @@ class LLLMInterpretUrl:
                 responses = await asyncio.gather(*tasks)
                 return responses
 
-        if url_list == []:
+        if not url_list:
             url_list = [url]
-        ret = asyncio.run(run())
+        ret = await run()
 
         if get_what in ("links", "urls"):
             links = [link for group in ret for link in group]
