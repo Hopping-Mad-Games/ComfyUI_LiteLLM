@@ -29,7 +29,6 @@ def test_file_structure():
         assert full_path.exists(), f"Missing file: {file_path}"
         print(f"✓ Found: {file_path}")
 
-    return True
 
 def test_node_display_names():
     """Test that display names have been improved."""
@@ -52,7 +51,6 @@ def test_node_display_names():
         assert name in content, f"Missing improved display name: {name}"
         print(f"✓ Found improved name: {name}")
 
-    return True
 
 def test_docstrings_added():
     """Test that comprehensive docstrings were added."""
@@ -83,7 +81,6 @@ def test_docstrings_added():
         assert len(docstring) > 100, f"Docstring too short for {class_name}: {len(docstring)} chars"
         print(f"✓ {class_name} has comprehensive docstring ({len(docstring)} chars)")
 
-    return True
 
 def test_input_validation_added():
     """Test that input validation code was added."""
@@ -110,7 +107,6 @@ def test_input_validation_added():
         assert matches, f"Missing validation pattern: {pattern}"
         print(f"✓ Found validation: {pattern}")
 
-    return True
 
 def test_warning_messages_added():
     """Test that warning messages were added."""
@@ -135,7 +131,6 @@ def test_warning_messages_added():
         assert matches, f"Missing warning pattern: {pattern}"
         print(f"✓ Found warning: {pattern}")
 
-    return True
 
 def test_error_handling_improved():
     """Test that error handling was improved."""
@@ -163,7 +158,6 @@ def test_error_handling_improved():
 
     assert found_patterns >= 2, f"Expected at least 2 error handling patterns, found {found_patterns}"
 
-    return True
 
 def test_usage_guide_comprehensive():
     """Test that usage guide is comprehensive."""
@@ -194,7 +188,6 @@ def test_usage_guide_comprehensive():
     assert len(content) > 5000, f"Usage guide too short: {len(content)} chars"
     print(f"✓ Usage guide is comprehensive ({len(content)} chars)")
 
-    return True
 
 def test_examples_file_comprehensive():
     """Test that examples file has practical examples."""
@@ -226,7 +219,6 @@ def test_examples_file_comprehensive():
     assert example_count >= 5, f"Expected at least 5 examples, found {example_count}"
     print(f"✓ Found {example_count} comprehensive examples")
 
-    return True
 
 def test_method_documentation():
     """Test that key methods have documentation."""
@@ -262,7 +254,6 @@ def test_method_documentation():
 
     print(f"✓ Total documented methods: {len(documented_methods)}")
 
-    return True
 
 def test_code_structure_improvements():
     """Test that code structure was improved."""
@@ -292,7 +283,6 @@ def test_code_structure_improvements():
 
     assert found_improvements >= 4, f"Expected at least 4 structure improvements, found {found_improvements}"
 
-    return True
 
 def run_all_tests():
     """Run all structure validation tests."""

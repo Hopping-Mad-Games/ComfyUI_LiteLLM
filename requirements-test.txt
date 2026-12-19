@@ -1,0 +1,5 @@
+pytest>=8
+pyyaml
+requests
+addict
+numpy

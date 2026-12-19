@@ -8,7 +8,7 @@ def get_input_hash(**kwargs):
     Handles:
     - Callable objects (using their class names)
     - Message dictionaries
-    - Image data (using shape and mean)
+    - Image data (using shape and bytes)
     - Basic types (str, int, float, bool, None)
     - Lists (converting elements to strings)
     - Other types (using string representation)
@@ -17,7 +17,7 @@ def get_input_hash(**kwargs):
         **kwargs: Keyword arguments to hash
         
     Returns:
-        str: MD5 hash of the input parameters
+        str: SHA-256 hash of the input parameters
     """
     # Create a copy of kwargs without the use_last_response flag
     hash_kwargs = kwargs.copy()
@@ -54,14 +54,14 @@ def get_input_hash(**kwargs):
                 # If messages can't be processed, skip them
                 continue
         elif key == 'image':
-            # If there's image data, use its shape and mean value
+            # If there's image data, use its shape and bytes value
             try:
                 if value is not None:
                     hash_components.append(f"image_shape:{value.shape}")
-                    hash_components.append(f"image_mean:{float(value.mean()):.4f}")
-            except:
-                # If image can't be processed, skip it
-                continue
+                    pixels = value.detach().cpu().numpy() if hasattr(value, "detach") else value
+                    hash_components.append(hashlib.sha256(pixels.tobytes()).hexdigest())
+            except (AttributeError, TypeError):
+                hash_components.append(repr(value))
         elif isinstance(value, (str, int, float, bool, type(None))):
             # Handle basic types directly
             hash_components.append(f"{key}:{value}")
@@ -81,4 +81,4 @@ def get_input_hash(**kwargs):
     
     # Join all components and create hash
     hash_string = "|".join(hash_components)
-    return hashlib.md5(hash_string.encode()).hexdigest()
+    return hashlib.sha256(hash_string.encode()).hexdigest()

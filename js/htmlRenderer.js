@@ -51,10 +51,15 @@ app.registerExtension({
                 this.displayWidget = this.addDOMWidget("html_display", "display", displayEl, {
                     serialize: false,
                     getValue() {
-                        return displayEl.innerHTML;
+                        return displayEl.firstChild?.srcdoc || "";
                     },
                     setValue(v) {
-                        displayEl.innerHTML = v;
+                        const frame = document.createElement("iframe");
+                        frame.setAttribute("sandbox", "");
+                        frame.style.height = "100%";
+                        frame.style.width = node.widgets.find(w => w.name === "iframe_width")?.value || "100%";
+                        frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">${v}`;
+                        displayEl.replaceChildren(frame);
                     },
                 });
 

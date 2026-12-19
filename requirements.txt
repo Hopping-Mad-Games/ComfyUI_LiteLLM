@@ -2,22 +2,12 @@ pyyaml
 addict
 litellm
 boto3
-
-sentence-transformers
-rank_bm25
-
-# lightrag-hku - install without heavy dependencies
-git+https://github.com/TashaSkyUp/LightRAG.git@patch-1 --no-deps
-# manually install only the essential lightrag dependencies
-networkx
-tenacity
+Markdown
+beautifulsoup4
+PyMuPDF
+markdownify
 aiohttp
-tiktoken
-openai
-xxhash
-
-aioboto3
-ollama
-nano_vectordb
-neo4j
-oracledb
+numpy
+Pillow
+pydantic
+requests

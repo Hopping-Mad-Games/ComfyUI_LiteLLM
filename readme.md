@@ -1,10 +1,16 @@
 # ComfyUI_LiteLLM
 
-ComfyUI_LiteLLM is an addon for [ComfyUI](https://github.com/comfyanonymous/ComfyUI) that provides nodes for interacting with various language models using the [LiteLLM](https://github.com/BerriAI/litellm) library directly within the ComfyUI interface. This addon serves as a bridge between ComfyUI and LiteLLM, allowing you to leverage any model supported by LiteLLM in your ComfyUI workflows.
+Build message histories, call language models through LiteLLM, and connect completions to agents and optional document retrieval in ComfyUI.
 
-## Features
+## Install and try a key-free workflow
 
-This addon provides ComfyUI nodes that interface with LiteLLM's functionality, including:
+1. Clone this project into ComfyUI's `custom_nodes` directory. Use the Python environment that runs ComfyUI, which already supplies PyTorch.
+2. From the cloned directory run `python -m pip install -r requirements.txt`, then restart ComfyUI.
+3. Add `LiteLLMMessage` with role **user** and content **Hello**. Connect its message output to `ShowLastMessage` and queue the graph. Expect **USER** followed by **Hello**. This path uses no model, network call or API key.
+
+The two handlers are exercised by [the offline tests](tests/test_regressions.py). Core dependencies were installed separately with Python 3.12 and LiteLLM 1.114.2. Full ComfyUI version compatibility, GPU execution and live provider responses need host testing. See [test setup](tests/README.md).
+
+## Nodes
 
 - `LiteLLMModelProvider`: Selects LiteLLM-supported models for use in other nodes
 - `LiteLLMCompletion`: Generates completions using any LiteLLM-supported model
@@ -20,207 +26,24 @@ This addon provides ComfyUI nodes that interface with LiteLLM's functionality, i
 - `MessagesToText` and `TextToMessages`: Convert between text and message formats
 - `LLLMInterpretUrl`: Fetch and process content from URLs
 
-### **🚀 LightRAG Integration** 
-Complete graph-based Retrieval-Augmented Generation with any LiteLLM model:
-- **DocumentProcessor**: Process documents using LightRAG with any LiteLLM-supported model
-- **QueryNode**: Query LightRAG knowledge graphs with multiple retrieval modes (naive, local, global, hybrid)
-- **AgentMemoryProvider**: Create memory functions for LiteLLM agents
-- **LinuxMemoryDirectory**: High-performance memory directory for faster processing
-- **Local Embeddings**: Uses high-quality Stella 1.5B model locally (no OpenAI dependency)
-- **Automatic Compatibility**: LiteLLM completion providers work seamlessly with LightRAG's async interface
+For a model-backed workflow connect a provider to a completion node and supply a prompt. Check the provider's supported parameters, pricing and retention policy before queueing.
 
-## Supported Models
+## Optional retrieval
 
-This addon supports all models that LiteLLM can interface with. This includes, but is not limited to:
+Install Git and run `python -m pip install -r requirements-rag.txt` in a separate test installation of ComfyUI first. This adds a pinned LightRAG fork, Sentence Transformers and their dependencies. Restart ComfyUI and connect a LiteLLM completion provider to the document processor's required `override_callable`. Connect its graph to the query node. This integration remains experimental.
 
-- OpenAI models
-- Anthropic models (Claude)
-- Google models (PaLM, Gemini)
-- Azure OpenAI
-- AWS Bedrock models
-- Cohere models
-- AI21 models
-- And many more
+- Choose a dedicated empty workspace. Existing marked workspaces are reused. The processor refuses nonempty unmarked directories. Back up existing indexes and use a fresh directory when changing the embedding model or dimension.
+- Local embeddings default to `sentence-transformers/all-MiniLM-L6-v2` and 384 dimensions. The initial download needs network access. Custom model code is disabled. Enter a compatible model and dimension when using LiteLLM or OpenAI embeddings. The legacy `same_as_llm` choice requires a callable that returns one numeric vector per input text. Text completions cannot serve as vectors.
+- Errors and invalid vector shapes stop indexing. No synthetic embeddings are generated.
 
-For the most up-to-date list of supported models, please refer to the [LiteLLM documentation](https://docs.litellm.ai/docs/).
+## Privacy and trust
 
-## 🧠 LightRAG Integration - Graph-Based RAG with Any LLM
-
-This addon features a **production-ready integration** between [LightRAG](https://github.com/HKUDS/LightRAG) (Graph-based Retrieval-Augmented Generation) and LiteLLM completion providers. Use any LiteLLM-supported model with LightRAG's powerful graph-based knowledge indexing and retrieval.
-
-### 🎯 Key Features
-
-- **🔄 Universal Model Support**: Use any LiteLLM model (OpenAI, Anthropic, Google, Kluster, etc.) with LightRAG
-- **🏠 Local Embeddings**: High-quality Stella 1.5B model runs locally (no OpenAI API calls)
-- **📊 Graph-Based Knowledge**: Build intelligent knowledge graphs from documents with entity and relationship extraction
-- **🚀 Incremental Processing**: Add documents progressively while maintaining graph relationships
-- **🔍 Multiple Query Modes**: naive, local, global, and hybrid retrieval strategies
-- **💾 Persistent Storage**: Working directories maintain state across sessions
-- **🧠 Agent Memory**: Seamless integration with LiteLLM agents for contextual memory
-- **⚡ High Performance**: Linux memory directory support for faster processing
-
-### 🔧 How It Works
-
-The integration includes an **automatic compatibility wrapper** that bridges the gap between:
-- **LiteLLM**: Synchronous `completion_function(prompt)` 
-- **LightRAG**: Async `llm_func(prompt, system_prompt, history_messages, **kwargs)`
-
-The wrapper intelligently combines system prompts, conversation history, and user prompts into the format expected by your chosen LLM.
-
-### 📋 Available Nodes
-
-| Node | Purpose | Key Features |
-|------|---------|--------------|
-| **DocumentProcessor** | Process documents into knowledge graphs | Chunking, entity extraction, relationship mapping |
-| **QueryNode** | Query the knowledge graph | 4 retrieval modes, contextual responses |
-| **AgentMemoryProvider** | Memory for LiteLLM agents | Query refinement, context retrieval |
-| **LinuxMemoryDirectory** | High-speed storage | `/dev/shm` for faster processing |
-
-### 🛠️ Example Workflows
-
-**Basic Document Processing:**
-```
-LiteLLMModelProvider → LiteLLMCompletionProvider → DocumentProcessor
-```
-
-**Complete RAG Pipeline:**
-```
-LiteLLMModelProvider → LiteLLMCompletionProvider → DocumentProcessor → QueryNode
-```
-
-**Agent with Memory:**
-```
-DocumentProcessor → AgentMemoryProvider → [Your Agent Workflow]
-```
-
-### 🧪 Thoroughly Tested
-
-- ✅ **Real API Integration**: Tested with actual Kluster API calls
-- ✅ **Multi-Document Processing**: Handles incremental document addition
-- ✅ **Cross-Document Queries**: Finds relationships across multiple documents  
-- ✅ **State Persistence**: Working directories maintain state across sessions
-- ✅ **Error Handling**: Robust error recovery and informative messages
-- ✅ **No OpenAI Dependencies**: Local embeddings eliminate authentication errors
-
-### 🔧 Local Embeddings Setup
-
-**Requirements:**
-```bash
-pip install sentence-transformers
-```
-
-**DocumentProcessor Configuration:**
-- `embedding_provider`: "local" (default - uses Stella 1.5B model)
-- `embedding_model`: "NovaSearch/stella_en_1.5B_v5" (default)
-- `embedding_dimension`: 1024 (recommended, options: 256-8192)
-- `override_callable`: **REQUIRED** - Connect your LiteLLM completion provider
-
-**Benefits:**
-- ✅ High-quality embeddings (state-of-the-art MTEB scores)
-- ✅ Complete privacy - no data sent to external APIs
-- ✅ Fast local inference after initial model download (~3GB)
-- ✅ No API costs for embeddings
-- ✅ Works offline after setup
-
-## Installation
-
-### Manual Installation
-
-1. Clone this repository into your `custom_nodes` directory in your ComfyUI installation.
-2. Install the required dependencies by running `pip install -r requirements.txt`.
-3. Restart ComfyUI.
-
-### Installation with ComfyUI-Manager
-
-1. Add this addon's repository URL to your ComfyUI-Manager configuration.
-2. Install the addon through ComfyUI-Manager.
-3. Restart ComfyUI.
-
-## Configuration
-
-### Environment Variables (Recommended for Production)
-
-For production use in ComfyUI, set your API keys as system environment variables:
-
-```bash
-export OPENAI_API_KEY="your-openai-api-key"
-export ANTHROPIC_API_KEY="your-anthropic-api-key"
-export KLUSTER_API_KEY="your-kluster-api-key"
-# ... other API keys as needed
-```
-
-### Configuration Files
-
-The addon uses a clean architecture that separates configuration from secrets:
-
-- **`config.yaml`**: Contains non-sensitive settings like base URLs and paths. Never put API keys here.
-- **`.env`**: Used only for testing and development. Not used in production ComfyUI.
-
-### Environment Safety
-
-This addon follows best practices for environment management:
-- ✅ **Never pollutes global environment variables** - won't interfere with other ComfyUI custom nodes
-- ✅ **Reads environment variables safely** - uses system environment first, falls back to `.env` for testing
-- ✅ **No API keys in config files** - keeps secrets separate from configuration
-- ✅ **Compatible with other node packs** - won't override API keys that other packages expect
-
-### For Developers and Testing
-
-If you're developing or testing, you can create a `.env` file in the addon directory:
-
-```bash
-# ComfyUI_LiteLLM/.env
-OPENAI_API_KEY=your-test-key
-KLUSTER_API_KEY=your-test-key
-# etc.
-```
-
-This `.env` file is only used when system environment variables aren't available, making it perfect for development without affecting production deployments.
-
-## Usage
-
-After installation, the LiteLLM nodes will be available in the ComfyUI node editor under the "ETK/LLM/LiteLLM" category. You can use these nodes to integrate any LiteLLM-supported language model into your ComfyUI workflows.
-
-### Basic LLM Usage:
-1. Set up your API keys as system environment variables (see Configuration section above)
-2. Select the desired model in the `LiteLLMModelProvider` node
-3. Connect the nodes in your workflow
-
-### LightRAG Document Processing:
-1. **Install sentence-transformers**: `pip install sentence-transformers`
-2. **Create workflow**: `LiteLLMModelProvider` → `LiteLLMCompletionProvider` → `DocumentProcessor`
-3. **Connect completion provider** to DocumentProcessor's `override_callable` input (REQUIRED)
-4. **Set embedding provider** to "local" for high-quality local embeddings
-5. **First run** downloads Stella model (~3GB), then cached for future use
-
-The addon will automatically use your environment variables for authentication without interfering with other ComfyUI custom nodes that may also use the same API services.
-
-## Contributing
-
-Contributions are welcome! If you encounter any issues or have suggestions for improvements, please open an issue or submit a pull request.
-
-### Running Tests
-
-The addon includes comprehensive tests that can be run with:
-
-```bash
-cd ComfyUI_LiteLLM
-python3 -m pytest tests/ -v
-```
-
-Tests use the `.env` file for API keys when available, or skip tests requiring real API calls if keys aren't configured.
+- Use environment variables for credentials. Some helpers also read a local `.env`. Keep credentials out of configuration, node fields, saved graphs, screenshots and version control.
+- Remote providers may receive prompts, images, document excerpts and history, even with local embeddings. Remote embedding providers also receive input text. A graph can incur multiple charges, especially inside an agent loop.
+- Completion reuse and agent persistence are opt-in. Cache files contain plaintext results and may include prompts. The agent bypasses persistence for dynamic memory and recursion callbacks. LightRAG maintains its own workspace and optional LLM cache. Restrict access to the configured temporary directory and indexes. Disabling caching leaves existing files intact.
+- Use trusted URLs and workflows. HTML previews are sandboxed and restrict scripts and external resources. Server links are temporary and should be treated as accessible to anyone with the link and server access. Stored pages are pruned to the newest 32.
+- Schema text accepts a single `UserModel` class with primitive typed fields and literal defaults or `Field` metadata. Use a trusted `data_model` connection for advanced schemas.
 
 ## License
 
-This addon is released under the [MIT License](LICENSE).
-
-## Dependencies
-
-- pyyaml
-- addict
-- litellm
-- boto3
-- lightrag-hku (for LightRAG graph-based RAG integration)
-- sentence-transformers (for local embeddings with Stella 1.5B model)
-
-For the full list of dependencies, please refer to the `requirements.txt` file.
+Copyright © 2024–2026 Hopping Mad Games, LLC. Released under the [MIT License](LICENSE).

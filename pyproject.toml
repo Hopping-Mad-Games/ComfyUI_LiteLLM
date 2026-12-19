@@ -1,9 +1,9 @@
 [project]
-name = "litellm"
+name = "comfyui-litellm"
 description = "Nodes for calling LLMs, enabled by LiteLLM"
 version = "1.0.1"
 license = "MIT"
-dependencies = ["pyyaml", "addict", "litellm", "boto3"]
+dependencies = ["pyyaml", "addict", "litellm", "boto3", "Markdown", "beautifulsoup4", "PyMuPDF", "markdownify", "aiohttp", "numpy", "Pillow", "pydantic", "requests"]
 
 [project.urls]
 Repository = "https://github.com/Hopping-Mad-Games/ComfyUI_LiteLLM"

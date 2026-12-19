@@ -1,0 +1,4 @@
+-r requirements.txt
+sentence-transformers
+aioboto3
+git+https://github.com/TashaSkyUp/LightRAG.git@34b63d00bf96c422151de3b9602b32d79fb840a1

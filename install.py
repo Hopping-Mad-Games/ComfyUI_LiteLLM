@@ -21,4 +21,3 @@ def ensure_package():
 # ensure_package() #no longer needed
 # here we will remind the user that their keys should be in the env vars and not saved to the graph
 print("ComfyUI_LiteLLM: Please ensure that your keys are stored in environment variables and do not save to the graph.")
-print("ComfyUI_LiteLLM: You can at your discretion put them in the config.yaml file, but it is not recommended.")

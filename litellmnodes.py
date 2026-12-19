@@ -99,7 +99,11 @@ def _ensure_html_route():
         if not file_path.exists():
             return web.Response(status=404, text="HTML page expired or missing.")
 
-        return web.FileResponse(file_path, headers={"Cache-Control": "no-store"})
+        return web.FileResponse(file_path, headers={
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'",
+            "X-Content-Type-Options": "nosniff",
+        })
 
     try:
         app.router.add_get("/lite-html/{page_id}", serve_html)
@@ -108,6 +112,9 @@ def _ensure_html_route():
 
     _HTML_ROUTE_REGISTERED = True
     return True
+
+
+_ensure_html_route()
 
 
 def _store_html_page(html_content: str) -> str:
@@ -133,14 +140,11 @@ def litellm_base(cls):
     if "RETURN_TYPES" not in cls.__dict__:
         cls.RETURN_TYPES = ("STRING",)
 
-    # Add spaces to the camel case class name
-    pretty_name = cls.__name__
-    for i in range(1, len(pretty_name)):
-        if pretty_name[i].isupper():
-            pretty_name = pretty_name[:i] + " " + pretty_name[i:]
+    import re
+    pretty_name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", cls.__name__)
     cls.DISPLAY_NAME = pretty_name
     NODE_CLASS_MAPPINGS[cls.__name__] = cls
-    NODE_DISPLAY_NAME_MAPPINGS[cls.DISPLAY_NAME] = pretty_name
+    NODE_DISPLAY_NAME_MAPPINGS[cls.__name__] = pretty_name
     return cls
 
 
@@ -161,12 +165,7 @@ class HTMLRenderer:
     OUTPUT_NODE = True
 
     def handler(self, html_content, iframe_height, iframe_width):
-        escaped_html = html.escape(html_content, quote=True)
-        new_html_content = f"""<iframe srcdoc="{escaped_html}" style="width: {iframe_width}; height: {iframe_height}; border: none;"></iframe>"""
-
-        # Replace newlines and double quotes in the raw HTML
-
-        ret = {"ui": {"string": [new_html_content]}, "result": (html_content,)}
+        ret = {"ui": {"string": [html_content]}, "result": (html_content,)}
         return ret
 
 
@@ -219,25 +218,9 @@ class HTMLRendererScreenshot:
     NAME = "HTMLRendererScreenshot"
 
     def handler(self, html_content, screenshot_base64):
-        magic = """setTimeout(() => {
-        html2canvas(document.body, {
-            allowTaint : true,
-            logging: true,
-            profile: true,
-            useCORS: true
-            }).then(function(canvas) {
-            document.getElementById('screen').appendChild(canvas);
-        }); }000);"""
-
-        # 1) Create the iframe code from the user's HTML
-        #    We replace " to ' in the HTML to avoid messing up the srcdoc attribute.
-        # safe_html = html_content.replace("'", '"')
-        safe_html = html_content.replace('"', "'")
-        iframe_code = """<iframe id="htmlRendererScreenshotFrame" srcdoc="{safe_html}" style="width:100%; height:800px; border:none;"> </iframe> """
-        # iframe_code = iframe_code.replace("\n", " ")
-        # iframe_code = iframe_code.replace("\r", " ")
-        # iframe_code = iframe_code.replace("\t", " ")
-        iframe_code = iframe_code.replace("{safe_html}", safe_html)
+        policy = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">"""
+        safe_html = html.escape(policy + html_content, quote=True)
+        iframe_code = f'<iframe sandbox srcdoc="{safe_html}" style="width:100%;height:800px;border:none"></iframe>'
 
         # 2) If we have no screenshot, return a 1×1 black image as a placeholder
         if not screenshot_base64.strip():
@@ -284,7 +267,7 @@ class MarkdownNode:
 
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("Markdown Output",)
-    CATEGORY = "ETK\LLM\Markdown"
+    CATEGORY = "ETK/LLM/Markdown"
 
     def handler(self, markdown_input):
         # Render the Markdown to HTML
@@ -899,62 +882,30 @@ class AddDataModelToLLLm:
     RETURN_NAMES = ("Litellm model",)
 
     def restricted_exec(self, code: str):
-        from pydantic import BaseModel, Field, conlist
-        from typing import Tuple, List, Dict, Set, Any, Callable, Union, Optional, Iterable, Iterator, Generator
-
-        # Define a restricted global namespace
-        restricted_globals = {
-            "__builtins__": {
-                # Basic functions
-                "print": print,
-                "range": range,
-                "len": len,
-                "__build_class__": __build_class__,  # For class definitions
-
-                # Primitive types
-                "str": str,
-                "int": int,
-                "float": float,
-                "bool": bool,
-                "complex": complex,
-
-                # Collection types
-                "list": list,
-                "dict": dict,
-                "set": set,
-                "tuple": tuple,
-                "frozenset": frozenset,
-                "bytes": bytes,
-                "bytearray": bytearray,
-
-                # Typing counterparts
-                "Tuple": Tuple,
-                "List": List,
-                "Dict": Dict,
-                "Set": Set,
-                "Any": Any,
-                "Callable": Callable,
-                "Union": Union,
-                "Optional": Optional,
-                "Iterable": Iterable,
-                "Iterator": Iterator,
-                "Generator": Generator,
-            },
-            "__name__": "__main__",  # Define __name__ to simulate normal execution context
-            "BaseModel": BaseModel,  # Explicitly allow BaseModel from pydantic
-            "Field": Field,  # Explicitly allow Field to define field descriptions
-            "conlist": conlist  # Explicitly allow conlist to define list constraints
-        }
-
-        # Execute the code with restricted globals
-        exec(code, restricted_globals)
-
-        # Extract the created model from the restricted_globals
-        # Assuming the user will name their model 'UserModel'
-        user_model = restricted_globals.get("UserModel")
-        if user_model is None:
-            raise ValueError("No model named 'UserModel' was defined in the provided code.")
-        return user_model
+        import ast
+        from pydantic import create_model
+        tree = ast.parse(code)
+        if len(tree.body) != 1 or not isinstance(tree.body[0], ast.ClassDef):
+            raise ValueError("Expected a UserModel class containing typed fields")
+        cls = tree.body[0]
+        if cls.name != "UserModel" or cls.decorator_list:
+            raise ValueError("Expected UserModel")
+        types = {"str": str, "int": int, "float": float, "bool": bool}
+        fields = {}
+        for field in cls.body:
+            if not (isinstance(field, ast.AnnAssign) and isinstance(field.target, ast.Name)
+                    and isinstance(field.annotation, ast.Name) and field.annotation.id in types):
+                raise ValueError("Only primitive annotated fields are supported. Use data_model for complex schemas.")
+            default = ...
+            if field.value is not None:
+                if isinstance(field.value, ast.Call) and isinstance(field.value.func, ast.Name) and field.value.func.id == "Field":
+                    from pydantic import Field
+                    default = Field(*(ast.literal_eval(x) for x in field.value.args),
+                                    **{k.arg: ast.literal_eval(k.value) for k in field.value.keywords})
+                else:
+                    default = ast.literal_eval(field.value)
+            fields[field.target.id] = (types[field.annotation.id], default)
+        return create_model("UserModel", **fields)
 
     def handler(self, model, code=None, data_model=None):
         use_data_model = None
@@ -1045,16 +996,8 @@ class LiteLLMCompletion:
         model = kwargs.get('model', 'anthropic/claude-3-haiku-20240307')
         out_model = deepcopy(kwargs.get('model', 'anthropic/claude-3-haiku-20240307'))
 
-        if kwargs["top_p"] == 0:
-            kwargs["top_p"] = None
-        if kwargs["temperature"] == 0:
-            kwargs["temperature"] = None
-        if kwargs["frequency_penalty"] == 0:
-            kwargs["frequency_penalty"] = None
-        if kwargs["presence_penalty"] == 0:
-            kwargs["presence_penalty"] = None
         reasoning_effort = kwargs.get('reasoning_effort', "low")
-        if isinstance(kwargs["model"], dict):
+        if isinstance(kwargs.get("model"), dict):
             _model = model.get("model", "anthropic/claude-3-haiku-20240307")
             _type = model.get("type", None)
             if _type:
@@ -1064,7 +1007,7 @@ class LiteLLMCompletion:
                     kwargs["model"] = _model
             model = _model
 
-        messages = kwargs.get('messages', [])
+        messages = kwargs.get('messages') or []
         messages = deepcopy(messages)
         max_tokens = kwargs.get('max_tokens', None)
         temperature = kwargs.get('temperature', None)
@@ -1093,16 +1036,15 @@ class LiteLLMCompletion:
         response = None
         cached_completion = False
 
-        if use_cached_response and os.path.exists(cache_file_path):
-            with open(cache_file_path, 'r') as file:
-                response = json.load(file)
-                response = litellm.ModelResponse(**response)
+        if use_cached_response:
+            data = read_cache(cache_file_path)
+            if isinstance(data, dict) and data.get("choices"):
+                response = litellm.ModelResponse(**data)
                 cached_completion = True
 
         if not response:
-            while not response:
+            for attempt in range(3):
                 try:
-                    litellm.set_verbose: True
 
                     n_kwargs = {
                         "model": model,
@@ -1124,9 +1066,13 @@ class LiteLLMCompletion:
                     response = litellm.completion(
                         **n_kwargs
                     )
+                    if response is None:
+                        raise RuntimeError("Empty provider response")
+                    break
 
                 except litellm.exceptions.RateLimitError as e:
-                    print(f"Rate limit error: {e}")
+                    if attempt == 2:
+                        raise
 
                     time.sleep(5)
                     continue
@@ -1140,13 +1086,8 @@ class LiteLLMCompletion:
         response_first_choice_message = response_first_choice.message
         response_content = response_first_choice_message.content or ""
 
-        if not os.path.exists(config.config_settings['tmp_dir']):
-            os.makedirs(config.config_settings['tmp_dir'])
-
-        if os.path.exists(cache_file_path):
-            os.remove(cache_file_path)
-        with open(cache_file_path, 'w') as file:
-            json.dump(response.json(), file, indent=4)
+        if use_cached_response and not cached_completion:
+            write_cache(cache_file_path, response.model_dump(mode="json"))
 
         messages.append({"content": response_content, "role": response_first_choice_message.role})
 
@@ -1177,13 +1118,27 @@ import base64
 from copy import deepcopy
 
 import litellm
-api_base = config.config_settings.get("OPENAI_BASE_URL", "https://api.openai.com/v1/")
-key = get_env_var("BASE_API_KEY")
-if api_base:
-    litellm.api_base = api_base
-if key:
-    litellm.api_key = key
-litellm.set_verbose=True
+def write_cache(path, payload):
+    import tempfile
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            json.dump({"version": 1, "payload": payload}, f)
+            f.close()
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def read_cache(path):
+    try:
+        record = json.loads(Path(path).read_text())
+        if isinstance(record, dict) and record.get("version") == 1:
+            return record.get("payload")
+    except (OSError, ValueError):
+        return None
 
 import torch
 from PIL import Image
@@ -1250,7 +1205,7 @@ class LitellmCompletionV2:
         kwargs = deepcopy(kwargs)
         litellm.drop_params = True
         single_response = True
-        task = kwargs.get('task', "transcription")
+        task = kwargs.get('task', "completion")
         image = kwargs.get('image', None)
 
         # Validate the task
@@ -1272,7 +1227,7 @@ class LitellmCompletionV2:
 
         # Get input parameters
         model = kwargs.get('model', 'anthropic/claude-3.5-sonnet')
-        messages = kwargs.get('messages', [])
+        messages = kwargs.get('messages') or []
         messages.append({"role": "user", "content": prompt})
         messages = deepcopy(messages)
 
@@ -1288,7 +1243,7 @@ class LitellmCompletionV2:
         kwargs.pop('use_cached_response', None)
         kwargs.pop('image', None)
         mdl_cls = None
-        if isinstance(kwargs["model"], dict):
+        if isinstance(kwargs.get("model"), dict):
             if "response_format" in kwargs["model"]["kwargs"]:
                 # if kwargs["model"]["kwargs"]["response_format"].__name__ == "UserModel":
                 mdl_cls = kwargs["model"]["kwargs"]["response_format"]
@@ -1297,7 +1252,11 @@ class LitellmCompletionV2:
                 else:
                     kwargs["model"]["kwargs"]["response_format"] = mdl_cls.schema_json()
 
-        unique_id = str(hashlib.sha256(json.dumps(kwargs).encode()).hexdigest())
+        digest = hashlib.sha256(json.dumps(kwargs, sort_keys=True).encode())
+        if image is not None and use_cached_response:
+            digest.update(str(image.shape).encode())
+            digest.update(image.detach().cpu().contiguous().numpy().tobytes())
+        unique_id = digest.hexdigest()
 
         if mdl_cls:
             kwargs["model"]["kwargs"]["response_format"] = mdl_cls
@@ -1308,90 +1267,34 @@ class LitellmCompletionV2:
         response = None
         cached_completion = False
 
-        responses = None
-        # Check for cached response
-        if use_cached_response and os.path.exists(cache_file_path):
-            try:
-                with open(cache_file_path, 'r') as file:
-                    responses = json.load(file)
-                    responses_out = []
-                    if isinstance(responses, list):
-                        for r in responses:
-                            responses_out.append(litellm.ModelResponse(**r))
-                        responses = responses_out
-                        cached_completion = True
-                    else:
-                        responses = None
-                        print("cached response not a list.")
-            except Exception as e:
-                print(f"Error loading cached response: {e}")
-                responses = None
-        base64_images = [None]
-        # Encode image to base64 if the task requires image processing
+        responses = read_cache(cache_file_path) if use_cached_response else None
+        if isinstance(responses, list) and responses and all(isinstance(x, str) for x in responses):
+            if len(responses) == 1:
+                messages.append({"role": "assistant", "content": responses[0]})
+            return model, messages, responses[0], responses, "cached response used"
+        images = [None]
         if task in ["transcription", "classification", "image_captioning", "object_detection"]:
-            base64_images = self.tensor_image_stack_to_base64(image)
-            if len(base64_images) > 1:
-                single_response = False
+            if image is None or not len(image):
+                raise ValueError("This task requires an image")
+            images = self.tensor_image_stack_to_base64(image)
+        single_response = len(images) == 1
+        responses = []
+        for image_data in images:
+            response = self.litellm_completion_v2_inner(
+                frequency_penalty=frequency_penalty, max_tokens=max_tokens,
+                messages=messages, model=model, presence_penalty=presence_penalty,
+                prompt=prompt, task=task, temperature=temperature, top_p=top_p,
+                reasoning_effort=kwargs.get("reasoning_effort", "low"),
+                image_data=image_data,
+            )
+            if not response or not response.choices:
+                raise ValueError("Empty provider response")
+            response_first_choice_message = response.choices[0].message
+            response_content = response_first_choice_message.content or ""
+            responses.append(response_content)
 
-        if not responses:
-            responses = []
-            for id in base64_images:
-                response = None
-                response_content = ""
-                response_first_choice_message = None
-                while not response:
-                    try:
-                        if id:
-                            if id is not None:
-                                response = self.litellm_completion_v2_inner(
-                                    frequency_penalty = frequency_penalty,
-                                    max_tokens = max_tokens,
-                                    messages = messages,
-                                    model = model,
-                                    presence_penalty = presence_penalty,
-                                    prompt=prompt,
-                                    task=task,
-                                    temperature=temperature,
-                                    top_p=top_p,
-                                    image_data=id
-                                    )
-                        else:
-                                response = self.litellm_completion_v2_inner(
-                                    frequency_penalty,
-                                    max_tokens,
-                                    messages,
-                                    model,
-                                     presence_penalty,
-                                    prompt,
-                                    task,
-                                    temperature,
-                                    top_p
-                                )
-
-                        if response:
-                            response_choices = response.choices
-                            response_first_choice = response_choices[0]
-                            response_first_choice_message = response_first_choice.message
-                            response_content = response_first_choice_message.content or ""
-                            responses.append(response_content)
-                    except litellm.BadRequestError as e:
-                        print(f"Bad request error: {e}")
-                        response_content = f"Error: {e}"
-                        responses.append(response_content)
-                        break
-                    except Exception as e:
-                        print(f"An error occurred: {e}")
-                        response_content = f"Error: {e}"
-                        responses.append(response_content)
-                        break
-
-        if not os.path.exists(config.config_settings['tmp_dir']):
-            os.makedirs(config.config_settings['tmp_dir'])
-
-        if os.path.exists(cache_file_path):
-            os.remove(cache_file_path)
-        with open(cache_file_path, 'w') as file:
-            json.dump(responses, file, indent=4)
+        if use_cached_response:
+            write_cache(cache_file_path, responses)
 
         usage = ""
         if single_response and response_first_choice_message:
@@ -1432,7 +1335,6 @@ class LitellmCompletionV2:
         top_p = deepcopy(top_p)
 
         try:
-            litellm.set_verbose = True
             if task in ["transcription", "classification", "image_captioning",
                         "object_detection"]:  # Tasks that require vision API
 
@@ -1459,19 +1361,14 @@ class LitellmCompletionV2:
                     "reasoning_effort": reasoning_effort,
                 }
 
-                # if isinstance(model, dict):
-                #     if model[model]
-                # else:
-                #     if ("o1" in model) or ("o3" in model):
-                #         o_model=True
-                #     else:
-                #         o_model=False
+                if isinstance(model, dict):
+                    use_kwargs.update(model.get("kwargs", {}))
+                    use_kwargs["model"] = model["model"]
 
                 if _apply_openai_max_token_overrides(use_kwargs):
                     print("OpenAI responses-style model detected")
                 else:
                     print("Standard completion model detected")
-                print(list(use_kwargs.keys()))
                 response = litellm.completion(**use_kwargs)
 
 
@@ -1536,17 +1433,12 @@ class LitellmCompletionV2:
                     print("OpenAI responses-style model detected")
                 else:
                     print("Standard completion model detected")
-                print(list(use_kwargs.keys()))
 
                 response = litellm.completion(
                     **use_kwargs
                 )
-        except litellm.exceptions.RateLimitError as e:
-            print(f"Rate limit error: {e}")
-            time.sleep(5)
-        except Exception as e:
-            print(f"An error occurred: {e}")
-            raise
+        except litellm.exceptions.RateLimitError:
+            raise RuntimeError("Provider rate limit reached. Retry later.") from None
         return response
 
 
@@ -2161,7 +2053,7 @@ class LiteLLMCompletionProvider:
         litellm.drop_params = True
 
         model = kwargs.get('model', 'anthropic/claude-3-haiku-20240307')
-        messages = kwargs.get('messages', [])
+        messages = kwargs.get('messages') or []
         messages = deepcopy(messages)
         max_tokens = kwargs.get('max_tokens', None)
         temperature = kwargs.get('temperature', None)
@@ -2173,7 +2065,7 @@ class LiteLLMCompletionProvider:
 
         # here we need to compose a callable that we will return
         def completion_function(prompt):
-            messages = base_messages.copy()
+            messages = deepcopy(base_messages)
             # append the prompt to the messages
             messages.append({"content": prompt, "role": "user"})
 
@@ -2273,7 +2165,7 @@ class LiteLLMImageCaptioningProvider:
         from copy import deepcopy
 
         model = kwargs.get('model', 'anthropic/claude-3.5-sonnet')
-        messages = kwargs.get('messages', [])
+        messages = kwargs.get('messages') or []
         messages = deepcopy(messages)
         max_tokens = kwargs.get('max_tokens', None)
         temperature = kwargs.get('temperature', None)
@@ -2299,10 +2191,7 @@ class LiteLLMImageCaptioningProvider:
         # Define the callable function for captioning
         def captioning_function(new_prompt=None, new_image=None):
 
-            litellm.set_verbose = False
-            litellm.suppress_debug_info = True
-
-            messages = base_messages.copy()
+            messages = deepcopy(base_messages)
 
             # Update the prompt if a new one is provided
             if new_prompt:
@@ -2334,6 +2223,9 @@ class LiteLLMImageCaptioningProvider:
                 "presence_penalty": presence_penalty,
             }
 
+            if isinstance(model, dict):
+                use_kwargs.update(model.get("kwargs", {}))
+                use_kwargs["model"] = model["model"]
             _apply_openai_max_token_overrides(use_kwargs)
 
             # Call LiteLLM for captioning
@@ -2423,8 +2315,7 @@ class LLLMInterpretUrl:
         async def get_all_links(url, session):
             html = await fetch(url, session)
             soup = BeautifulSoup(html, 'html.parser')
-            links = [f"(\"{a.string}\", \"{a['href']}\")" for a in soup.find_all('a', href=True)]
-            return "[\n" + ",\n".join(links) + "\n]"
+            return [(a.get_text(strip=True), a["href"]) for a in soup.find_all("a", href=True)]
 
         async def get_all_visible_text(url, session):
             html = await fetch(url, session)
@@ -2444,18 +2335,19 @@ class LLLMInterpretUrl:
             return text
 
         async def get_article_text(url, session):
-            import article_parser
-            html = await fetch(url, session)
-            title, content = article_parser.parse(html=html, output="markdown")
-            return f"{title}\n\n{content}"
+            from markdownify import markdownify
+            soup = BeautifulSoup(await fetch(url, session), "html.parser")
+            title = soup.title.get_text(strip=True) if soup.title else ""
+            body = soup.article or soup.main or soup.body or soup
+            return title + "\n\n" + markdownify(str(body), strip=["script", "style"])
 
         async def bounded_fetch(sem, url, session):
             async with sem:
                 if get_what == "text":
                     return await get_all_visible_text(url, session)
-                elif get_what == "links":
-                    t = await get_all_links(url, session)
-                    return t
+                elif get_what in ("links", "urls"):
+                    links = await get_all_links(url, session)
+                    return links if get_what == "links" else [href for _, href in links]
                 elif get_what == "article":
                     return await get_article_text(url, session)
                 else:
@@ -2473,26 +2365,12 @@ class LLLMInterpretUrl:
 
         if url_list == []:
             url_list = [url]
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        ret = loop.run_until_complete(run())
-        loop.close()
+        ret = asyncio.run(run())
 
-        for _ in range(0, len(url_list), 5):
-            time.sleep(10)  # sleep for 10 seconds
-
-        if len(ret) == 1:
-            if get_what == "text":
-                return (ret[0], ret,)
-            elif get_what == "links":
-                return (ret[0], eval(ret[0]),)
-            return (ret[0], ret,)
-        else:
-            if get_what == "text":
-                return ("\n".join(ret), ret,)
-            elif get_what == "links":
-                raise NotImplementedError
-            return ("\n".join(ret), ret,)
+        if get_what in ("links", "urls"):
+            links = [link for group in ret for link in group]
+            return json.dumps(links), links
+        return "\n".join(ret), ret
 
 
 @litellm_base

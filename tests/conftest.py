@@ -9,6 +9,12 @@ import tempfile
 from pathlib import Path
 from unittest.mock import Mock, MagicMock
 import pytest
+import numpy  # Load the real numeric library before provider stubs.
+
+# These standalone scripts can contact providers or load real models at import.
+collect_ignore_glob = ["*_real.py", "test_lightrag*.py", "test_embedding_override.py",
+                       "test_local_embeddings.py", "smoke_test.py"]
+
 
 # Add project root and test stubs to Python path
 project_root = Path(__file__).parent.parent
@@ -101,6 +107,9 @@ def prevent_infinite_loops():
         raise TimeoutError("Test exceeded 30 second timeout - possible infinite loop")
 
     # Set up timeout
+    if not hasattr(signal, "SIGALRM"):
+        yield
+        return
     old_handler = signal.signal(signal.SIGALRM, timeout_handler)
     signal.alarm(30)  # 30 second timeout
 

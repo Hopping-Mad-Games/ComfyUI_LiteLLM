@@ -105,116 +105,17 @@ class AgentNode(AgentBaseNode):
 
     async def save_response(self, response_hash, response_data):
         from asyncio import to_thread
-
-        # Create a copy to avoid modifying the original data
-        data_to_save = response_data.copy()
-
-        # Handle non-serializable model kwargs
-        if "model" in data_to_save and "kwargs" in data_to_save["model"]:
-            model_kwargs = data_to_save["model"]["kwargs"].copy()
-            # Convert any non-serializable objects to a dict with type info
-            for key, value in model_kwargs.items():
-                if not isinstance(value, (str, int, float, bool, list, dict, type(None))):
-                    if isinstance(value, type) and hasattr(value, 'model_json_schema'):  # It's a Pydantic model class
-                        model_kwargs[key] = {
-                            "_type": "pydantic_model_definition",
-                            "_schema": value.model_json_schema(),
-                            "_model_name": value.__name__
-                        }
-                    elif hasattr(value, 'model_dump'):  # It's a Pydantic model instance
-                        model_kwargs[key] = {
-                            "_type": f"{value.__class__.__module__}.{value.__class__.__name__}",
-                            "_pydantic": True,
-                            "_data": value.model_dump()
-                        }
-                    else:
-                        model_kwargs[key] = {
-                            "_type": f"{value.__class__.__module__}.{value.__class__.__name__}",
-                            "_repr": str(value)
-                        }
-            data_to_save["model"]["kwargs"] = model_kwargs
-
-        cache_file = self.get_cache_dir() / f"{response_hash}.json"
-
-        async def write_json():
-            with cache_file.open('w') as f:
-                json.dump(data_to_save, f)
-
-        await to_thread(write_json)
+        path = self.get_cache_dir() / f"{response_hash}.json"
+        # Provider configuration may contain credentials. Reuse the caller's model.
+        payload = {k: v for k, v in response_data.items() if k != "model"}
+        await to_thread(litellmnodes.write_cache, path, payload)
 
     async def load_response(self, response_hash):
         from asyncio import to_thread
-
-        cache_file = self.get_cache_dir() / f"{response_hash}.json"
-        if cache_file.exists():
-            async def read_json():
-                with cache_file.open('r') as f:
-                    return json.load(f)
-
-            data = await to_thread(read_json)
-
-            # Try to reconstruct any saved class objects
-            if "model" in data and "kwargs" in data["model"]:
-                model_kwargs = data["model"]["kwargs"]
-                for key, value in model_kwargs.items():
-                    if isinstance(value, dict) and "_type" in value:
-                        try:
-                            if value["_type"] == "pydantic_model_definition":
-                                # Create a new Pydantic model class from the JSON schema
-                                schema = value["_schema"]
-                                field_definitions = {}
-
-                                # Map JSON schema types to Python types
-                                type_map = {
-                                    "integer": int,
-                                    "number": float,
-                                    "string": str,
-                                    "boolean": bool,
-                                    "array": list
-                                }
-
-                                for field_name, field_info in schema["properties"].items():
-                                    field_type = field_info["type"]
-                                    if field_type == "array" and "items" in field_info:
-                                        # Handle array types (e.g., list[str])
-                                        item_type = field_info["items"]["type"]
-                                        python_type = list[type_map.get(item_type, str)]
-                                    else:
-                                        python_type = type_map.get(field_type, str)
-
-                                    field_definitions[field_name] = (
-                                        python_type,
-                                        ... if field_name in schema.get("required", []) else None
-                                    )
-
-                                model_class = create_model(
-                                    value["_model_name"],
-                                    __base__=BaseModel,
-                                    **field_definitions
-                                )
-                                model_kwargs[key] = model_class
-                            elif value.get("_pydantic"):
-                                # Handle Pydantic model instance
-                                module_name, class_name = value["_type"].rsplit(".", 1)
-                                if module_name == "__main__":
-                                    if class_name in globals():
-                                        cls = globals()[class_name]
-                                    else:
-                                        raise ImportError(f"Class {class_name} not found in globals")
-                                else:
-                                    module = importlib.import_module(module_name)
-                                    cls = getattr(module, class_name)
-                                model_kwargs[key] = cls(**value["_data"])
-                            else:
-                                model_kwargs[key] = str(value["_repr"])
-                        except Exception as e:
-                            print(f"Warning: Could not reconstruct class {value['_type']}: {e}")
-                            if "_repr" in value:
-                                model_kwargs[key] = str(value["_repr"])
-                data["model"]["kwargs"] = model_kwargs
-
-            return data
-        return None
+        path = self.get_cache_dir() / f"{response_hash}.json"
+        data = await to_thread(litellmnodes.read_cache, path)
+        required = {"messages", "completion", "completion_list", "messages_results"}
+        return data if isinstance(data, dict) and required <= data.keys() else None
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -308,14 +209,15 @@ class AgentNode(AgentBaseNode):
             print(f"Warning: max_iterations is set to {max_iterations}. This may result in high API costs.")
 
         # Initial setup and cache check
-        input_hash = get_input_hash(**kwargs)
-        use_last_response = kwargs.get("use_last_response", False)
-
+        # Stateful providers may give different results for identical prompts.
+        use_last_response = (kwargs.get("use_last_response", False)
+                             and not kwargs.get("memory_provider")
+                             and not kwargs.get("recursion_filter"))
         if use_last_response:
-            # cached_response = await self.load_response(input_hash)
+            input_hash = get_input_hash(**kwargs)
             cached_response = asyncio.run(self.load_response(input_hash))
             if cached_response:
-                return (cached_response["model"],
+                return (kwargs["model"],
                         cached_response["messages"],
                         cached_response["completion"],
                         cached_response["completion_list"],
@@ -361,17 +263,9 @@ class AgentNode(AgentBaseNode):
         kwargs["use_cached_response"] = False
         frozen_kwargs = deepcopy(kwargs)
 
-        try:
-            loop = asyncio.get_event_loop()
-            if loop.is_closed():
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
+        async def run_iteration(calls):
+            return await asyncio.gather(*(self.process_iteration(**call) for call in calls))
 
-        except RuntimeError:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-
-        all_results = []
         for iter in range(max_iterations):
             iter_all_calls = []
             for pi, prompt in enumerate(prompts):
@@ -382,9 +276,8 @@ class AgentNode(AgentBaseNode):
                 iter_all_calls.append({"kwargs": kwargs,
                                        "memory_provider": memory_provider,
                                        "recursion_filter": recursion_filter,
-                                       "ret": ret})
-            iter_all_results = loop.run_until_complete(
-                asyncio.gather(*[self.process_iteration(**call) for call in iter_all_calls]))
+                                       "ret": iter_all_results[pi][0] if iter else ret})
+            iter_all_results = asyncio.run(run_iteration(iter_all_calls))
             iter_all_done_messages = [res[0][1] for res in iter_all_results]
             iter_all_done_responses = [res[0][2] for res in iter_all_results]
             # we may need to unpack the results and populate the kwargs["messages"] with the new messages
@@ -406,8 +299,8 @@ class AgentNode(AgentBaseNode):
             "usage": "Usage"
         }
 
-        # self.save_response(input_hash, response_data)
-        asyncio.run(self.save_response(input_hash, response_data))
+        if use_last_response:
+            asyncio.run(self.save_response(input_hash, response_data))
         return [response_data["model"],
                 response_data["messages"],
                 response_data["completion"],

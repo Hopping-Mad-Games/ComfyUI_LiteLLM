@@ -53,7 +53,7 @@ class AgentMemoryProviderNode(LightRAGBaseNode):
                 # Query the RAG system
                 param = QueryParam(mode=query_mode)
                 refine_prompt = Prompt.format(prompt=q)
-                q_prompt=LLLM_provider(refine_prompt)
+                q_prompt = LLLM_provider(refine_prompt) if LLLM_provider else q
 
                 results = rag.query(q_prompt, param=param)
 
